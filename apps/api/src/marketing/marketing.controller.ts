@@ -24,6 +24,7 @@ import {
   captionUpdateSchema,
 } from './marketing.schemas';
 import { MarketingService } from './marketing.service';
+import { UserRateLimit } from '../common/user-rate-limit';
 
 const uuid = () => new ParseUUIDPipe();
 
@@ -38,6 +39,7 @@ export class MarketingController {
     return this.marketing.listCaptions(ctx, parseBody(captionListSchema, q));
   }
 
+  @UserRateLimit(20)
   @Post('captions')
   @RequirePermission('property:write')
   createCaption(@CurrentTenant() ctx: TenantRequestContext, @Body() body: unknown) {

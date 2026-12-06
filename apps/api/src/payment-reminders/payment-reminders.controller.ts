@@ -42,6 +42,7 @@ import {
   templateUpdateSchema,
 } from './payment-reminders.schemas';
 import { PaymentRemindersService } from './payment-reminders.service';
+import { UserRateLimit } from '../common/user-rate-limit';
 
 const uuid = () => new ParseUUIDPipe();
 
@@ -189,6 +190,7 @@ export class PaymentRemindersController {
     return this.reminders.preview(ctx, parseBody(previewSchema, body));
   }
 
+  @UserRateLimit(5)
   @Post('test-email')
   @HttpCode(200)
   @RequirePermission('payment:settings')
@@ -205,6 +207,7 @@ export class PaymentRemindersController {
     return this.reminders.log(ctx, parseBody(logQuerySchema, q));
   }
 
+  @UserRateLimit(3)
   @Post('run')
   @HttpCode(200)
   @RequirePermission('payment:settings')

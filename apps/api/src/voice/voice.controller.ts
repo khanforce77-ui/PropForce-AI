@@ -36,6 +36,7 @@ import {
   scriptUpdateSchema,
 } from './voice.schemas';
 import { VoiceService } from './voice.service';
+import { UserRateLimit } from '../common/user-rate-limit';
 
 const uuid = () => new ParseUUIDPipe();
 
@@ -126,12 +127,14 @@ export class VoiceController {
     return this.calling.updateScript(ctx, id, parseBody(scriptUpdateSchema, body));
   }
 
+  @UserRateLimit(30)
   @Post('ai-calling/calls')
   @RequirePermission('crm:write')
   placeCall(@CurrentTenant() ctx: TenantRequestContext, @Body() body: unknown) {
     return this.calling.placeCall(ctx, parseBody(placeCallSchema, body));
   }
 
+  @UserRateLimit(5)
   @Post('ai-calling/calls/bulk')
   @RequirePermission('crm:write')
   placeBulk(@CurrentTenant() ctx: TenantRequestContext, @Body() body: unknown) {

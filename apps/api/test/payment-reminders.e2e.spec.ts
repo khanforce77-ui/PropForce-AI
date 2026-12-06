@@ -366,6 +366,22 @@ describe('payment reminders', () => {
     expect(test.body.sentTo).toBe('owner@dev.test');
     expect(t.emails.at(-1)?.subject).toMatch(/^\[Test\] Skyline Developments/);
 
+    // Test emails are limited per account (5 a minute) so the button cannot be used to spam.
+    for (let i = 0; i < 4; i++) {
+      await http()
+        .post('/v1/payment-reminders/test-email')
+        .set(dev.h)
+        .send({ stage: 'before' })
+        .expect(200);
+    }
+    const limited = await http()
+      .post('/v1/payment-reminders/test-email')
+      .set(dev.h)
+      .send({ stage: 'before' })
+      .expect(429);
+    expect(limited.headers['cache-control']).toBe('private, no-store');
+    resetRateLimits(app);
+
     const reset = await http()
       .delete('/v1/payment-reminders/templates/email/before')
       .set(dev.h)

@@ -23,6 +23,7 @@ import {
   type TenantRequestContext,
 } from '../tenancy/tenant.guard';
 import { PhotosService, type PublicVariant, type Variant } from './photos.service';
+import { UserRateLimit } from '../common/user-rate-limit';
 
 const uuid = () => new ParseUUIDPipe();
 const reorderSchema = z.strictObject({ ids: z.array(z.uuid()).max(100) });
@@ -70,6 +71,7 @@ export class PhotosController {
     return this.photos.list(ctx, id);
   }
 
+  @UserRateLimit(60)
   @Post()
   @RequirePermission('property:write')
   add(
@@ -127,6 +129,7 @@ export class AgencyLogoController {
     return this.photos.getLogo(ctx);
   }
 
+  @UserRateLimit(20)
   @Put()
   @RequirePermission('agency:settings')
   set(@CurrentTenant() ctx: TenantRequestContext, @Body() body: unknown) {

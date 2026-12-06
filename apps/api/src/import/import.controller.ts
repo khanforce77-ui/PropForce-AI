@@ -9,6 +9,7 @@ import {
   type TenantRequestContext,
 } from '../tenancy/tenant.guard';
 import { ImportService } from './import.service';
+import { UserRateLimit } from '../common/user-rate-limit';
 
 /** Rows as parsed from the CSV in the browser: header → cell text. */
 const importSchema = z.strictObject({
@@ -24,6 +25,7 @@ const importSchema = z.strictObject({
 export class ImportController {
   constructor(private readonly imports: ImportService) {}
 
+  @UserRateLimit(10)
   @Post('contacts')
   @HttpCode(200)
   @RequirePermission('crm:write')
@@ -32,6 +34,7 @@ export class ImportController {
     return this.imports.contacts(ctx, rows, dryRun);
   }
 
+  @UserRateLimit(10)
   @Post('listings')
   @HttpCode(200)
   @RequirePermission('property:write')

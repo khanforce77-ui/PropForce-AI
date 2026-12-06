@@ -28,6 +28,7 @@ import {
 } from '../tenancy/tenant.guard';
 import { AGENCY_DOCUMENT_TYPES } from './kyc-rules';
 import { KycService } from './kyc.service';
+import { UserRateLimit } from '../common/user-rate-limit';
 
 const uuid = () => new ParseUUIDPipe();
 const optional = (max: number) => z.string().trim().min(1).max(max).nullable().optional();
@@ -147,6 +148,7 @@ export class KycController {
   }
 
   /** The file itself is the raw request body (PDF or image); details go in the query string. */
+  @UserRateLimit(30)
   @Put('documents')
   @RequirePermission('agency:write')
   upload(
@@ -174,6 +176,7 @@ export class KycController {
     sendPrivateFile(res, await this.kyc.file(ctx, id));
   }
 
+  @UserRateLimit(10)
   @Post('documents/:id/check')
   @HttpCode(200)
   @RequirePermission('agency:write')
