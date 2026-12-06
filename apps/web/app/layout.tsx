@@ -7,6 +7,9 @@ import './globals.css';
 export const metadata: Metadata = {
   title: 'PropForce AI',
   description: 'AI-powered real estate brokerage operating system for UAE agencies.',
+  // The CRM app is private: search engines should not list its sign-in or app pages.
+  // The public site is propforce.io (apps/portal).
+  robots: { index: false, follow: false },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

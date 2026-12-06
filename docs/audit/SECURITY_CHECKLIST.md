@@ -1,0 +1,26 @@
+# Security checklist
+
+- [x] Passwords hashed with Argon2id
+- [x] No account enumeration on register, login, forgot password
+- [x] JWT algorithm, issuer, audience, expiry checked; tokens revocable
+- [x] Refresh cookie httpOnly, Secure, SameSite=Strict, rotated, reuse detection
+- [x] 2FA required for owners, admins, platform admins
+- [x] Server-side permission check on every tenant route (default deny)
+- [x] Database row-level security forced on all tenant tables
+- [x] Strict input schemas (no mass assignment)
+- [x] Webhook signatures checked, fail closed
+- [x] Rate limits shared across serverless instances
+- [x] Per-account limits on costly routes
+- [x] Private files served sandboxed and uncached
+- [x] Signed-in API responses `private, no-store`
+- [x] HSTS on web, portal and API
+- [x] No secrets in the repository; secret scan in CI
+- [x] Preview deployments cannot reach production secrets
+- [ ] Captcha on public forms (key needed)
+- [ ] Database certificate verification (verify-full)
+- [ ] Database not reachable from the internet
+- [ ] Least-privilege AWS IAM
+- [ ] Content-Security-Policy
+- [ ] Rotated OpenAI key and Meta token
+- [ ] Error monitoring and alerting
+- [ ] DMARC quarantine
