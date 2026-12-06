@@ -7,7 +7,9 @@ import { PRISMA } from '../database/database.module';
 import { EmailSender } from '../email/email.sender';
 import type { RegisterInput } from './auth.schemas';
 import { generateToken, getDummyHash, hashPassword, hashToken, verifyPassword } from './crypto';
-import { JwtService } from './jwt.service';
+import { JwtService, type MfaMethod } from './jwt.service';
+import { MfaService } from './mfa.service';
+import { maskPhone, WhatsAppOtpService } from './whatsapp-otp.service';
 import { mergeWithDefaults, type PlatformSettings } from '../platform/site-content.schemas';
 import { renderEmail } from '../email/templates';
 
@@ -27,7 +29,15 @@ export interface IssuedTokens {
 }
 
 export type LoginResult =
-  { mfaRequired: false; tokens: IssuedTokens } | { mfaRequired: true; mfaToken: string };
+  | { mfaRequired: false; tokens: IssuedTokens }
+  | {
+      mfaRequired: true;
+      mfaToken: string;
+      /** Second factors this login may use; recovery codes always work too. */
+      mfaMethods: MfaMethod[];
+      /** Masked number WhatsApp codes go to, when WhatsApp is one of the methods. */
+      phoneHint?: string;
+    };
 
 const invalidCredentials = () =>
   new AppError(401, 'AUTH_INVALID_CREDENTIALS', 'Email or password is incorrect.');
@@ -52,6 +62,8 @@ export class AuthService {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly email: EmailSender,
     private readonly jwt: JwtService,
+    private readonly mfa: MfaService,
+    private readonly otp: WhatsAppOtpService,
   ) {}
 
   /**
@@ -81,6 +93,15 @@ export class AuthService {
           message: `Supported: ${this.config.supportedEmirates.join(', ')}`,
         },
       ]);
+    }
+
+    // A WhatsApp number proven with a code (POST /auth/phone/send) is saved as verified.
+    let phone: string | null = null;
+    if (input.phone && input.phoneCode) {
+      phone = this.otp.parsePhone(input.phone);
+      await this.otp.verify('phone_verify', phone, input.phoneCode);
+      // Only the number's owner (who has just entered the code) learns that it is taken.
+      if (await this.prisma.user.findUnique({ where: { phone } })) throw phoneInUse();
     }
 
     const existing = await this.prisma.user.findUnique({ where: { email: input.email } });
@@ -115,7 +136,12 @@ export class AuthService {
       ) as PlatformSettings
     ).newAgencyDefaults;
     const user = await this.prisma.user.create({
-      data: { email: input.email, fullName: input.fullName, passwordHash },
+      data: {
+        email: input.email,
+        fullName: input.fullName,
+        passwordHash,
+        ...(phone ? { phone, phoneVerifiedAt: new Date() } : {}),
+      },
     });
 
     try {
@@ -185,14 +211,108 @@ export class AuthService {
     if (!user.emailVerifiedAt) {
       throw new AppError(403, 'AUTH_EMAIL_UNVERIFIED', 'Please verify your email address first.');
     }
-    const mfaEnabled =
-      (await this.prisma.mfaFactor.count({
-        where: { userId: user.id, type: 'totp', verifiedAt: { not: null } },
-      })) > 0;
-    if (mfaEnabled) {
-      return { mfaRequired: true, mfaToken: await this.jwt.signMfaChallenge(user.id) };
+    const methods = await this.mfa.methods(user.id);
+    if (methods.length > 0) return this.mfaStep(user.id, methods, user.phone);
+    return { mfaRequired: false, tokens: await this.startSession(user.id, client) };
+  }
+
+  /**
+   * Sign-in with a WhatsApp code, step 1. The answer is the same whether or not the number has
+   * an account: unknown numbers get no message, but the request still counts towards the limits.
+   */
+  async sendLoginCode(phoneInput: string, client: ClientInfo): Promise<void> {
+    const phone = this.otp.parsePhone(phoneInput);
+    const user = await this.prisma.user.findUnique({ where: { phone } });
+    const deliver = Boolean(user?.phoneVerifiedAt && !user.suspendedAt);
+    await this.otp.send('login', phone, {
+      ...(deliver && user ? { userId: user.id } : {}),
+      ...(client.ip ? { ip: client.ip } : {}),
+      deliver,
+    });
+  }
+
+  /**
+   * Sign-in with a WhatsApp code, step 2. The code proves the phone, which is one factor: users
+   * with an authenticator app continue to that step. Users whose only second factor is WhatsApp
+   * must sign in with their password, so one phone never gives both factors.
+   */
+  async loginWithCode(phoneInput: string, code: string, client: ClientInfo): Promise<LoginResult> {
+    const phone = this.otp.parsePhone(phoneInput);
+    await this.otp.verify('login', phone, code);
+    const user = await this.prisma.user.findUnique({ where: { phone } });
+    if (!user?.phoneVerifiedAt) throw invalidCredentials();
+    if (!user.emailVerifiedAt) {
+      throw new AppError(403, 'AUTH_EMAIL_UNVERIFIED', 'Please verify your email address first.');
+    }
+    const methods = await this.mfa.methods(user.id);
+    if (methods.includes('totp')) return this.mfaStep(user.id, ['totp'], null);
+    if (methods.length > 0 || user.isPlatformAdmin) {
+      throw new AppError(
+        403,
+        'AUTH_PASSWORD_REQUIRED',
+        'Your account uses two-step sign-in. Please sign in with your email and password.',
+      );
     }
     return { mfaRequired: false, tokens: await this.startSession(user.id, client) };
+  }
+
+  /** Sends a code to prove a number before saving it on the signed-in user's account. */
+  async sendPhoneCode(userId: string, phoneInput: string, client: ClientInfo): Promise<string> {
+    const phone = this.otp.parsePhone(phoneInput);
+    const owner = await this.prisma.user.findUnique({ where: { phone } });
+    if (owner && owner.id !== userId) throw phoneInUse();
+    await this.otp.send('phone_verify', phone, {
+      userId,
+      ...(client.ip ? { ip: client.ip } : {}),
+    });
+    return maskPhone(phone);
+  }
+
+  /** Saves a number proven with a code. Optionally turns on WhatsApp two-factor too. */
+  async verifyPhone(
+    userId: string,
+    input: { phone: string; code: string; enableMfa: boolean },
+  ): Promise<{ recoveryCodes: string[] | null }> {
+    const phone = this.otp.parsePhone(input.phone);
+    await this.otp.verify('phone_verify', phone, input.code, userId);
+    const owner = await this.prisma.user.findUnique({ where: { phone } });
+    if (owner && owner.id !== userId) throw phoneInUse();
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { phone, phoneVerifiedAt: new Date() },
+    });
+    if (input.enableMfa) return this.mfa.enableWhatsApp(userId);
+    return { recoveryCodes: null };
+  }
+
+  /** Removes the number (and WhatsApp two-factor). Needs the password. */
+  async removePhone(userId: string, password: string): Promise<void> {
+    await this.requirePassword(userId, password);
+    await this.mfa.disableWhatsApp(userId);
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { phone: null, phoneVerifiedAt: null },
+    });
+  }
+
+  async requirePassword(userId: string, password: string): Promise<void> {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    if (!user.passwordHash || !(await verifyPassword(user.passwordHash, password))) {
+      throw new AppError(401, 'AUTH_INVALID_CREDENTIALS', 'Password is incorrect.');
+    }
+  }
+
+  private async mfaStep(
+    userId: string,
+    methods: MfaMethod[],
+    phone: string | null,
+  ): Promise<LoginResult> {
+    return {
+      mfaRequired: true,
+      mfaToken: await this.jwt.signMfaChallenge(userId, methods),
+      mfaMethods: methods,
+      ...(methods.includes('whatsapp') && phone ? { phoneHint: maskPhone(phone) } : {}),
+    };
   }
 
   /** Completes a login once every required factor has been checked. */
@@ -311,12 +431,12 @@ export class AuthService {
         locale: true,
         emailVerifiedAt: true,
         isPlatformAdmin: true,
+        phone: true,
+        phoneVerifiedAt: true,
       },
     });
-    const mfaEnabled =
-      (await this.prisma.mfaFactor.count({
-        where: { userId, type: 'totp', verifiedAt: { not: null } },
-      })) > 0;
+    const mfaMethods = await this.mfa.methods(userId);
+    const mfaEnabled = mfaMethods.length > 0;
     const memberships = await withUser(this.prisma, { userId }, (tx) =>
       tx.membership.findMany({
         where: { userId, status: 'active' },
@@ -342,7 +462,7 @@ export class AuthService {
     // Owners and admins must use two-factor authentication. Enforced on tenant routes (PR 5).
     const mfaRequired =
       user.isPlatformAdmin || memberships.some((m) => m.role === 'owner' || m.role === 'admin');
-    return { user: { ...user, mfaEnabled }, mfaRequired, memberships };
+    return { user: { ...user, mfaEnabled, mfaMethods }, mfaRequired, memberships };
   }
 
   async listSessions(userId: string, currentSessionId: string) {
@@ -463,6 +583,14 @@ export class AuthService {
       this.logger.error(`Failed to send email "${message.subject}": ${(err as Error).message}`);
     }
   }
+}
+
+function phoneInUse() {
+  return new AppError(
+    409,
+    'AUTH_PHONE_IN_USE',
+    'This WhatsApp number is already linked to another PropForce account.',
+  );
 }
 
 function accountSuspended() {

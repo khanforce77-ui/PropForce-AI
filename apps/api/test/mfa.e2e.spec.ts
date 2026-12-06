@@ -59,7 +59,11 @@ async function enrol(auth: Record<string, string>) {
 
 async function passwordStep(email: string, password: string): Promise<string> {
   const res = await http().post('/v1/auth/login').send({ email, password }).expect(200);
-  expect(res.body).toEqual({ mfaRequired: true, mfaToken: expect.any(String) });
+  expect(res.body).toEqual({
+    mfaRequired: true,
+    mfaToken: expect.any(String),
+    mfaMethods: ['totp'],
+  });
   expect(res.headers['set-cookie']).toBeUndefined();
   return res.body.mfaToken;
 }
@@ -87,6 +91,7 @@ describe('TOTP enrolment', () => {
 
     expect((await http().get('/v1/me/mfa').set(u.auth)).body).toEqual({
       enabled: true,
+      methods: ['totp'],
       recoveryCodesRemaining: 10,
     });
     const me = await http().get('/v1/me').set(u.auth).expect(200);

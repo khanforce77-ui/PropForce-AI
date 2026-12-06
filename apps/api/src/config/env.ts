@@ -81,6 +81,30 @@ const envSchema = z.object({
     .string()
     .regex(/^v\d+\.\d+$/)
     .default('v21.0'),
+  /**
+   * WhatsApp one-time codes (phone verification, sign-in, two-factor), sent from PropForce's own
+   * number with META_SYSTEM_USER_TOKEN. Off unless the phone number id is set.
+   */
+  WHATSAPP_OTP_PHONE_NUMBER_ID: z
+    .string()
+    .regex(/^\d{1,32}$/)
+    .optional(),
+  /** Name of the approved Meta "Authentication" template with a copy-code button. */
+  WHATSAPP_OTP_TEMPLATE: z
+    .string()
+    .regex(/^[a-z0-9_]{1,512}$/)
+    .default('propforce_otp'),
+  WHATSAPP_OTP_LANGUAGE: z
+    .string()
+    .regex(/^[a-z]{2}(_[A-Z]{2})?$/)
+    .default('en'),
+  /** Most codes sent per 24 hours across the platform (Meta's tier limit is 2,000). */
+  WHATSAPP_OTP_DAILY_LIMIT: z.coerce.number().int().min(1).max(100_000).default(1000),
+  /** Comma-separated country calling codes that codes may be sent to. UAE only by default (stops SMS pumping). */
+  WHATSAPP_OTP_COUNTRY_CODES: z
+    .string()
+    .regex(/^\d{1,3}(,\d{1,3})*$/)
+    .default('971'),
   /** `fake` records sends in memory (development/test only). Default: fake locally, meta when deployed. */
   WHATSAPP_PROVIDER: z.enum(['meta', 'fake']).optional(),
   /**
@@ -152,6 +176,14 @@ export interface AppConfig {
     verifyToken?: string;
     systemUserToken?: string;
     graphVersion: string;
+    /** Present when WhatsApp one-time codes can be sent. */
+    otp?: {
+      phoneNumberId: string;
+      template: string;
+      language: string;
+      dailyLimit: number;
+      countryCodes: string[];
+    };
   };
   /** Voice provider (Vapi) webhooks. Without a secret the webhook refuses every call. */
   voice: {
@@ -269,6 +301,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       ...(e.META_WEBHOOK_VERIFY_TOKEN ? { verifyToken: e.META_WEBHOOK_VERIFY_TOKEN } : {}),
       ...(e.META_SYSTEM_USER_TOKEN ? { systemUserToken: e.META_SYSTEM_USER_TOKEN } : {}),
       graphVersion: e.META_GRAPH_VERSION,
+      ...(e.WHATSAPP_OTP_PHONE_NUMBER_ID &&
+      (waProvider === 'fake' || (waProvider === 'meta' && e.META_SYSTEM_USER_TOKEN))
+        ? {
+            otp: {
+              phoneNumberId: e.WHATSAPP_OTP_PHONE_NUMBER_ID,
+              template: e.WHATSAPP_OTP_TEMPLATE,
+              language: e.WHATSAPP_OTP_LANGUAGE,
+              dailyLimit: e.WHATSAPP_OTP_DAILY_LIMIT,
+              countryCodes: e.WHATSAPP_OTP_COUNTRY_CODES.split(','),
+            },
+          }
+        : {}),
     },
     voice: {
       ...(e.VAPI_WEBHOOK_SECRET ? { webhookSecret: e.VAPI_WEBHOOK_SECRET } : {}),

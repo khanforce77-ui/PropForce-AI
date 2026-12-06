@@ -43,6 +43,31 @@ describe('CloudApiClient (offline checks only; live API not yet verified)', () =
     });
   });
 
+  it('builds authentication (copy-code) template requests', () => {
+    const c = new CloudApiClient({ graphVersion: 'v21.0' });
+    const msg = {
+      type: 'otp',
+      to: '971501234567',
+      templateName: 'propforce_otp',
+      languageCode: 'en',
+      code: '123456',
+    } as const;
+    expect(c.buildRequest(creds, msg).body.template).toEqual({
+      name: 'propforce_otp',
+      language: { code: 'en' },
+      components: [
+        { type: 'body', parameters: [{ type: 'text', text: '123456' }] },
+        {
+          type: 'button',
+          sub_type: 'url',
+          index: '0',
+          parameters: [{ type: 'text', text: '123456' }],
+        },
+      ],
+    });
+    expect(() => c.buildRequest(creds, { ...msg, code: '12ab' })).toThrow('Invalid code');
+  });
+
   it('rejects path injection and bad recipients', () => {
     const c = new CloudApiClient({ graphVersion: 'v21.0' });
     expect(() =>

@@ -6,6 +6,8 @@ import { AppError } from '../common/app-error';
 import { PRISMA } from '../database/database.module';
 import { EncryptionService } from '../security/encryption.service';
 import { verifyPassword } from './crypto';
+import type { MfaMethod } from './jwt.service';
+import { WhatsAppOtpService } from './whatsapp-otp.service';
 
 const PERIOD_SECONDS = 30;
 const RECOVERY_CODE_COUNT = 10;
@@ -30,6 +32,7 @@ export class MfaService {
   constructor(
     @Inject(PRISMA) private readonly prisma: PrismaClient,
     private readonly encryption: EncryptionService,
+    private readonly otp: WhatsAppOtpService,
   ) {}
 
   private totp(secretBase32: string, label: string): TOTP {
@@ -47,17 +50,32 @@ export class MfaService {
     return `mfa_factor:totp:${userId}`;
   }
 
+  /** Two-factor is on when an authenticator app or WhatsApp codes are set up. */
   async isEnabled(userId: string): Promise<boolean> {
-    return (
-      (await this.prisma.mfaFactor.count({
-        where: { userId, type: 'totp', verifiedAt: { not: null } },
-      })) > 0
-    );
+    return (await this.methods(userId)).length > 0;
   }
 
-  /** Starts enrolment. Replaces any unconfirmed attempt; refuses if MFA is already on. */
+  async hasTotp(userId: string): Promise<boolean> {
+    return (await this.methods(userId)).includes('totp');
+  }
+
+  /** The second factors a user has set up. WhatsApp needs a verified number too. */
+  async methods(userId: string): Promise<MfaMethod[]> {
+    const factors = await this.prisma.mfaFactor.findMany({
+      where: { userId, type: { in: ['totp', 'whatsapp'] }, verifiedAt: { not: null } },
+      select: { type: true, user: { select: { phone: true, phoneVerifiedAt: true } } },
+    });
+    const out: MfaMethod[] = [];
+    if (factors.some((f) => f.type === 'totp')) out.push('totp');
+    if (factors.some((f) => f.type === 'whatsapp' && f.user.phone && f.user.phoneVerifiedAt)) {
+      out.push('whatsapp');
+    }
+    return out;
+  }
+
+  /** Starts enrolment. Replaces any unconfirmed attempt; refuses if an app is already set up. */
   async beginTotpSetup(userId: string): Promise<{ secret: string; otpauthUri: string }> {
-    if (await this.isEnabled(userId)) {
+    if (await this.hasTotp(userId)) {
       throw new AppError(
         409,
         'AUTH_MFA_ALREADY_ENABLED',
@@ -109,14 +127,75 @@ export class MfaService {
   }
 
   /**
-   * Second login step. Accepts a current TOTP code (each time step only once) or an unused
-   * recovery code (each only once).
+   * Turns on WhatsApp two-factor for a user whose number is verified. Returns new recovery codes
+   * (shown once) when the user had none, so losing the phone does not lock them out.
+   */
+  async enableWhatsApp(userId: string): Promise<{ recoveryCodes: string[] | null }> {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    if (!user.phone || !user.phoneVerifiedAt) {
+      throw new AppError(400, 'AUTH_PHONE_NOT_VERIFIED', 'Verify your WhatsApp number first.');
+    }
+    const existing = await this.prisma.mfaFactor.count({ where: { userId, type: 'whatsapp' } });
+    if (existing === 0) {
+      await this.prisma.mfaFactor.create({
+        data: { userId, type: 'whatsapp', verifiedAt: new Date() },
+      });
+    }
+    if ((await this.remainingRecoveryCodes(userId)) > 0) return { recoveryCodes: null };
+    const recoveryCodes = Array.from({ length: RECOVERY_CODE_COUNT }, generateRecoveryCode);
+    await this.prisma.$transaction([
+      this.prisma.mfaFactor.deleteMany({ where: { userId, type: 'recovery_code' } }),
+      this.prisma.mfaFactor.createMany({
+        data: recoveryCodes.map((c) => ({
+          userId,
+          type: 'recovery_code' as const,
+          codeHash: this.encryption.hmac(normalizeRecoveryCode(c)),
+          verifiedAt: new Date(),
+        })),
+      }),
+    ]);
+    return { recoveryCodes };
+  }
+
+  /** Turns WhatsApp two-factor off. Recovery codes go too when no authenticator app is left. */
+  async disableWhatsApp(userId: string): Promise<void> {
+    const hasTotp = await this.hasTotp(userId);
+    await this.prisma.mfaFactor.deleteMany({
+      where: { userId, type: { in: hasTotp ? ['whatsapp'] : ['whatsapp', 'recovery_code'] } },
+    });
+  }
+
+  /** Sends a WhatsApp code for the second login step. Returns the masked number. */
+  async sendWhatsAppCode(userId: string, ip?: string): Promise<string> {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    if (!user.phone || !(await this.methods(userId)).includes('whatsapp')) throw invalidCode();
+    await this.otp.send('mfa', user.phone, { userId, ...(ip ? { ip } : {}) });
+    return user.phone;
+  }
+
+  /**
+   * Second login step. Accepts a current TOTP code (each time step only once), a WhatsApp code
+   * (each only once) or an unused recovery code (each only once). `allowed` limits the methods,
+   * e.g. a login that started with a WhatsApp code cannot finish with another one.
    */
   async verifyForLogin(
     userId: string,
-    input: { code?: string; recoveryCode?: string },
+    input: { code?: string; recoveryCode?: string; whatsappCode?: string },
+    allowed: readonly MfaMethod[] = ['totp', 'whatsapp'],
   ): Promise<void> {
+    if (input.whatsappCode) {
+      if (!allowed.includes('whatsapp')) throw invalidCode();
+      const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+      if (!user.phone || !(await this.methods(userId)).includes('whatsapp')) throw invalidCode();
+      try {
+        await this.otp.verify('mfa', user.phone, input.whatsappCode, userId);
+      } catch {
+        throw invalidCode();
+      }
+      return;
+    }
     if (input.code) {
+      if (!allowed.includes('totp')) throw invalidCode();
       const factor = await this.prisma.mfaFactor.findFirst({
         where: { userId, type: 'totp', verifiedAt: { not: null } },
       });
@@ -151,7 +230,11 @@ export class MfaService {
   }
 
   /** Turning MFA off needs the password and a valid code, so a stolen session alone cannot. */
-  async disable(userId: string, password: string, input: { code?: string; recoveryCode?: string }) {
+  async disable(
+    userId: string,
+    password: string,
+    input: { code?: string; recoveryCode?: string; whatsappCode?: string },
+  ) {
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
     if (!user.passwordHash || !(await verifyPassword(user.passwordHash, password))) {
       throw new AppError(401, 'AUTH_INVALID_CREDENTIALS', 'Password is incorrect.');

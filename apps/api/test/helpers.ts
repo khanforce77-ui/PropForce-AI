@@ -53,7 +53,7 @@ export async function resetDatabase(owner: PrismaClient): Promise<void> {
     'SELECT coalesce(json_agg(f), \'[]\'::json) AS rows FROM "fee_rule" f WHERE tenant_id IS NULL',
   );
   await owner.$executeRawUnsafe(
-    'TRUNCATE "audit_log", "property_permit", "property", "project", "invitation", "membership", "team", "agency_settings", "agency", "user_token", "mfa_factor", "session", "user" CASCADE',
+    'TRUNCATE "audit_log", "property_permit", "property", "project", "invitation", "membership", "team", "agency_settings", "agency", "user_token", "mfa_factor", "session", "user", "phone_otp" CASCADE',
   );
   await owner.$executeRawUnsafe('TRUNCATE "platform_audit_log", "site_banner", "site_setting"');
   await owner.$executeRawUnsafe(

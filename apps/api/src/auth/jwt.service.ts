@@ -20,6 +20,8 @@ export interface AccessTokenClaims {
 
 const ALG = 'EdDSA';
 
+export type MfaMethod = 'totp' | 'whatsapp';
+
 @Injectable()
 export class JwtService implements OnModuleInit {
   private readonly logger = new Logger(JwtService.name);
@@ -57,9 +59,12 @@ export class JwtService implements OnModuleInit {
       .sign(this.privateKey);
   }
 
-  /** Short-lived token proving the password step passed; exchanged for a session after MFA. */
-  async signMfaChallenge(userId: string): Promise<string> {
-    return new SignJWT({ purpose: 'mfa' })
+  /**
+   * Short-lived token proving the first step passed; exchanged for a session after MFA.
+   * `methods` lists the second factors this login may use (recovery codes always work).
+   */
+  async signMfaChallenge(userId: string, methods: MfaMethod[]): Promise<string> {
+    return new SignJWT({ purpose: 'mfa', methods })
       .setProtectedHeader({ alg: ALG })
       .setSubject(userId)
       .setIssuer(this.config.jwt.issuer)
@@ -69,14 +74,20 @@ export class JwtService implements OnModuleInit {
       .sign(this.privateKey);
   }
 
-  async verifyMfaChallenge(token: string): Promise<string | null> {
+  async verifyMfaChallenge(
+    token: string,
+  ): Promise<{ userId: string; methods: MfaMethod[] } | null> {
     try {
       const { payload } = await jwtVerify(token, this.publicKey, {
         algorithms: [ALG],
         issuer: this.config.jwt.issuer,
         audience: 'propforce-mfa',
       });
-      return payload.purpose === 'mfa' && typeof payload.sub === 'string' ? payload.sub : null;
+      if (payload.purpose !== 'mfa' || typeof payload.sub !== 'string') return null;
+      const methods = Array.isArray(payload.methods)
+        ? payload.methods.filter((m): m is MfaMethod => m === 'totp' || m === 'whatsapp')
+        : [];
+      return { userId: payload.sub, methods };
     } catch {
       return null;
     }

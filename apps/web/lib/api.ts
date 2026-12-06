@@ -72,7 +72,16 @@ export interface TokenResponse {
   tokenType: 'Bearer';
   expiresIn: number;
 }
-export type LoginResponse = TokenResponse | { mfaRequired: true; mfaToken: string };
+export type MfaMethod = 'totp' | 'whatsapp';
+export interface MfaChallenge {
+  mfaRequired: true;
+  mfaToken: string;
+  /** Second factors this login may use; recovery codes always work too. */
+  mfaMethods: MfaMethod[];
+  /** Masked number WhatsApp codes go to, e.g. "+971 ••• ••567". */
+  phoneHint?: string;
+}
+export type LoginResponse = TokenResponse | MfaChallenge;
 
 export interface Membership {
   id: string;
@@ -95,7 +104,10 @@ export interface MeResponse {
     email: string;
     fullName: string;
     mfaEnabled: boolean;
+    mfaMethods?: MfaMethod[];
     isPlatformAdmin?: boolean;
+    /** Verified WhatsApp number, E.164 digits without "+". */
+    phone?: string | null;
   };
   mfaRequired: boolean;
   memberships: Membership[];
