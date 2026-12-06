@@ -31,6 +31,10 @@ model User {
   suspendedAt     DateTime? @map("suspended_at") @db.Timestamptz(3)
   suspendedReason String?   @map("suspended_reason")
   lastLoginAt     DateTime? @map("last_login_at") @db.Timestamptz(3)
+  /// WhatsApp number in E.164 digits without "+", e.g. 971501234567. Set only once verified by a
+  /// WhatsApp code, so it can be used to sign in.
+  phone           String?   @unique
+  phoneVerifiedAt DateTime? @map("phone_verified_at") @db.Timestamptz(3)
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -85,6 +89,39 @@ model UserToken {
 enum MfaFactorType {
   totp
   recovery_code
+  /// Two-factor codes sent by WhatsApp to the user's verified phone.
+  whatsapp
+}
+
+enum PhoneOtpPurpose {
+  /// Proving ownership of a number (signup or adding a number in Security).
+  phone_verify
+  /// Signing in with a WhatsApp code instead of a password.
+  login
+  /// Second login step for users with WhatsApp two-factor.
+  mfa
+}
+
+/// One-time codes sent by WhatsApp. Only an HMAC of the code is stored. Rows also serve as the
+/// send log for per-number, per-IP and daily rate limits, so they are kept for a while after use.
+model PhoneOtp {
+  id         String          @id @default(uuid(7)) @db.Uuid
+  purpose    PhoneOtpPurpose
+  phone      String
+  userId     String?         @map("user_id") @db.Uuid
+  codeHash   String          @map("code_hash")
+  attempts   Int             @default(0)
+  expiresAt  DateTime        @map("expires_at") @db.Timestamptz(3)
+  consumedAt DateTime?       @map("consumed_at") @db.Timestamptz(3)
+  /// Whether WhatsApp accepted the message. Failed sends do not count towards the daily cap.
+  sent       Boolean         @default(false)
+  ip         String?
+  createdAt  DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([phone, createdAt])
+  @@index([ip, createdAt])
+  @@index([createdAt])
+  @@map("phone_otp")
 }
 
 model MfaFactor {

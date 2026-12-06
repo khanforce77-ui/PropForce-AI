@@ -21,6 +21,14 @@ export type OutboundMessage =
       readonly languageCode: string;
       /** Body parameters in order ({{1}}, {{2}}, ...). */
       readonly bodyParams: readonly string[];
+    }
+  | {
+      /** An approved "Authentication" template with a copy-code button; the code fills both. */
+      readonly type: 'otp';
+      readonly to: string;
+      readonly templateName: string;
+      readonly languageCode: string;
+      readonly code: string;
     };
 
 export type SendResult =
@@ -117,6 +125,29 @@ export class CloudApiClient implements WhatsAppClient {
       return {
         url,
         body: { ...common, type: 'text', text: { body: msg.body, preview_url: false } },
+      };
+    }
+    if (msg.type === 'otp') {
+      if (!/^\d{4,8}$/.test(msg.code)) throw new Error('Invalid code');
+      return {
+        url,
+        body: {
+          ...common,
+          type: 'template',
+          template: {
+            name: msg.templateName,
+            language: { code: msg.languageCode },
+            components: [
+              { type: 'body', parameters: [{ type: 'text', text: msg.code }] },
+              {
+                type: 'button',
+                sub_type: 'url',
+                index: '0',
+                parameters: [{ type: 'text', text: msg.code }],
+              },
+            ],
+          },
+        },
       };
     }
     return {

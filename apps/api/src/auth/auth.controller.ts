@@ -22,7 +22,12 @@ import {
   emailOnlySchema,
   loginSchema,
   mfaDisableSchema,
+  mePhoneVerifySchema,
   mfaLoginSchema,
+  mfaTokenSchema,
+  passwordOnlySchema,
+  phoneCodeSchema,
+  phoneSchema,
   totpConfirmSchema,
   registerSchema,
   resetPasswordSchema,
@@ -31,6 +36,7 @@ import {
 import { AuthService, type ClientInfo, type IssuedTokens } from './auth.service';
 import { JwtService } from './jwt.service';
 import { MfaService } from './mfa.service';
+import { maskPhone, WhatsAppOtpService } from './whatsapp-otp.service';
 
 export const REFRESH_COOKIE = 'pf_refresh';
 const REFRESH_COOKIE_PATH = '/v1/auth';
@@ -49,8 +55,66 @@ export class AuthController {
     private readonly auth: AuthService,
     private readonly jwt: JwtService,
     private readonly mfa: MfaService,
+    private readonly otp: WhatsAppOtpService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
+
+  /** Whether WhatsApp codes can be sent, so the sign-in and sign-up pages can offer them. */
+  @Get('whatsapp')
+  whatsappStatus() {
+    return { enabled: this.otp.enabled };
+  }
+
+  /** Sends a code that proves a WhatsApp number at sign-up (then passed to /auth/register). */
+  @Post('phone/send')
+  @HttpCode(202)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  async sendSignupPhoneCode(@Body() body: unknown, @Req() req: Request) {
+    const phone = this.otp.parsePhone(parseBody(phoneSchema, body).phone);
+    await this.otp.send('phone_verify', phone, { ...(req.ip ? { ip: req.ip } : {}) });
+    return { sentTo: maskPhone(phone) };
+  }
+
+  /** Sign-in with a WhatsApp code, step 1. Same answer whether or not the number has an account. */
+  @Post('whatsapp/login/send')
+  @HttpCode(202)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  async sendLoginCode(@Body() body: unknown, @Req() req: Request) {
+    await this.auth.sendLoginCode(parseBody(phoneSchema, body).phone, clientInfo(req));
+    return { message: 'If this number is linked to an account, a WhatsApp code is on its way.' };
+  }
+
+  @Post('whatsapp/login/verify')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  async loginWithCode(
+    @Body() body: unknown,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { phone, code } = parseBody(phoneCodeSchema, body);
+    const result = await this.auth.loginWithCode(phone, code, clientInfo(req));
+    if (result.mfaRequired) {
+      res.setHeader('Cache-Control', 'no-store');
+      const { mfaRequired, ...rest } = result;
+      return { mfaRequired, ...rest };
+    }
+    return this.issue(res, result.tokens);
+  }
+
+  /** Sends the WhatsApp code for the second login step. */
+  @Post('mfa/whatsapp/send')
+  @HttpCode(202)
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  async sendMfaCode(@Body() body: unknown, @Req() req: Request) {
+    const challenge = await this.jwt.verifyMfaChallenge(parseBody(mfaTokenSchema, body).mfaToken);
+    if (!challenge) throw new AppError(401, 'AUTH_MFA_CHALLENGE_INVALID', 'Please sign in again.');
+    if (!challenge.methods.includes('whatsapp')) {
+      throw new AppError(400, 'AUTH_MFA_METHOD_UNAVAILABLE', 'WhatsApp codes are not set up.');
+    }
+    const phone = await this.mfa.sendWhatsAppCode(challenge.userId, req.ip);
+    return { sentTo: maskPhone(phone) };
+  }
 
   @Post('register')
   @HttpCode(202)
@@ -84,7 +148,8 @@ export class AuthController {
     const result = await this.auth.login(email, password, clientInfo(req));
     if (result.mfaRequired) {
       res.setHeader('Cache-Control', 'no-store');
-      return { mfaRequired: true, mfaToken: result.mfaToken };
+      const { mfaRequired, ...rest } = result;
+      return { mfaRequired, ...rest };
     }
     return this.issue(res, result.tokens);
   }
@@ -98,14 +163,19 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const { mfaToken, code, recoveryCode } = parseBody(mfaLoginSchema, body);
-    const userId = await this.jwt.verifyMfaChallenge(mfaToken);
-    if (!userId) throw new AppError(401, 'AUTH_MFA_CHALLENGE_INVALID', 'Please sign in again.');
-    await this.mfa.verifyForLogin(userId, {
-      ...(code ? { code } : {}),
-      ...(recoveryCode ? { recoveryCode } : {}),
-    });
-    return this.issue(res, await this.auth.startSession(userId, clientInfo(req)));
+    const { mfaToken, code, recoveryCode, whatsappCode } = parseBody(mfaLoginSchema, body);
+    const challenge = await this.jwt.verifyMfaChallenge(mfaToken);
+    if (!challenge) throw new AppError(401, 'AUTH_MFA_CHALLENGE_INVALID', 'Please sign in again.');
+    await this.mfa.verifyForLogin(
+      challenge.userId,
+      {
+        ...(code ? { code } : {}),
+        ...(recoveryCode ? { recoveryCode } : {}),
+        ...(whatsappCode ? { whatsappCode } : {}),
+      },
+      challenge.methods,
+    );
+    return this.issue(res, await this.auth.startSession(challenge.userId, clientInfo(req)));
   }
 
   @Post('refresh')
@@ -213,19 +283,86 @@ export class MeController {
   @HttpCode(204)
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   async mfaDisable(@CurrentAuth() a: { userId: string }, @Body() body: unknown): Promise<void> {
-    const { password, code, recoveryCode } = parseBody(mfaDisableSchema, body);
+    const { password, code, recoveryCode, whatsappCode } = parseBody(mfaDisableSchema, body);
     await this.mfa.disable(a.userId, password, {
       ...(code ? { code } : {}),
       ...(recoveryCode ? { recoveryCode } : {}),
+      ...(whatsappCode ? { whatsappCode } : {}),
     });
   }
 
   @Get('mfa')
   async mfaStatus(@CurrentAuth() a: { userId: string }) {
+    const methods = await this.mfa.methods(a.userId);
     return {
-      enabled: await this.mfa.isEnabled(a.userId),
+      enabled: methods.length > 0,
+      methods,
       recoveryCodesRemaining: await this.mfa.remainingRecoveryCodes(a.userId),
     };
+  }
+
+  /** Sends a code to a WhatsApp number the user wants to add or change. */
+  @Post('phone/send')
+  @HttpCode(202)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  async sendPhoneCode(
+    @CurrentAuth() a: { userId: string },
+    @Body() body: unknown,
+    @Req() req: Request,
+  ) {
+    return {
+      sentTo: await this.auth.sendPhoneCode(
+        a.userId,
+        parseBody(phoneSchema, body).phone,
+        clientInfo(req),
+      ),
+    };
+  }
+
+  /** Saves the number once the code matches; `enableMfa` also turns on WhatsApp two-factor. */
+  @Post('phone/verify')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  async verifyPhone(
+    @CurrentAuth() a: { userId: string },
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    res.setHeader('Cache-Control', 'no-store');
+    return this.auth.verifyPhone(a.userId, parseBody(mePhoneVerifySchema, body));
+  }
+
+  @Post('phone/remove')
+  @HttpCode(204)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  async removePhone(@CurrentAuth() a: { userId: string }, @Body() body: unknown): Promise<void> {
+    await this.auth.removePhone(a.userId, parseBody(passwordOnlySchema, body).password);
+  }
+
+  /** Turns on WhatsApp two-factor for an already verified number. */
+  @Post('mfa/whatsapp/enable')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  async enableWhatsAppMfa(
+    @CurrentAuth() a: { userId: string },
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    await this.auth.requirePassword(a.userId, parseBody(passwordOnlySchema, body).password);
+    res.setHeader('Cache-Control', 'no-store');
+    return this.mfa.enableWhatsApp(a.userId);
+  }
+
+  /** Turns WhatsApp two-factor off (the number stays for WhatsApp sign-in). */
+  @Post('mfa/whatsapp/disable')
+  @HttpCode(204)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  async disableWhatsAppMfa(
+    @CurrentAuth() a: { userId: string },
+    @Body() body: unknown,
+  ): Promise<void> {
+    await this.auth.requirePassword(a.userId, parseBody(passwordOnlySchema, body).password);
+    await this.mfa.disableWhatsApp(a.userId);
   }
 
   @Get()

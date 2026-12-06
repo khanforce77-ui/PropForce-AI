@@ -4,11 +4,13 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useState, type FormEvent } from 'react';
 import { AuthShell } from '@/components/auth-shell';
+import { WhatsAppCodeFields } from '@/components/auth/whatsapp-code-fields';
 import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/card';
 import { Field, Input, Select } from '@/components/ui/input';
 import { ApiError, apiRequest } from '@/lib/api';
 import { getSupportedEmirates } from '@/lib/env';
+import { useWhatsAppOtpEnabled } from '@/lib/whatsapp-otp';
 
 const EMIRATES = getSupportedEmirates();
 
@@ -26,6 +28,8 @@ function RegisterForm() {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
+  const whatsappEnabled = useWhatsAppOtpEnabled();
+  const [otp, setOtp] = useState({ phone: '', code: '', sent: false });
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -42,6 +46,8 @@ function RegisterForm() {
           agency: { name: f.get('agencyName'), emirate: developer ? 'Dubai' : f.get('emirate') },
           acceptTerms: f.get('acceptTerms') === 'on',
           accountType: developer ? 'developer' : 'agency',
+          // The number is optional; it is saved only with a matching WhatsApp code.
+          ...(otp.sent && otp.code ? { phone: otp.phone, phoneCode: otp.code } : {}),
         },
       });
       setDone(true);
@@ -85,6 +91,17 @@ function RegisterForm() {
         <Field id="email" label="Work email" error={errors.email}>
           <Input id="email" name="email" type="email" autoComplete="email" required />
         </Field>
+        {whatsappEnabled ? (
+          <WhatsAppCodeFields
+            phoneLabel="WhatsApp number (optional)"
+            send={async (phone) =>
+              (await apiRequest<{ sentTo: string }>('/auth/phone/send', { body: { phone } })).sentTo
+            }
+            onChange={setOtp}
+            phoneError={errors.phone}
+            codeError={errors.phoneCode}
+          />
+        ) : null}
         <Field
           id="password"
           label="Password"

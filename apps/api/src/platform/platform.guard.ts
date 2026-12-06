@@ -27,11 +27,12 @@ export class PlatformAdminGuard implements CanActivate {
     if (!user?.isPlatformAdmin) {
       throw new AppError(403, 'PERMISSION_DENIED', 'Platform administrators only.');
     }
-    if (!(await this.mfa.isEnabled(userId))) {
+    // Platform admins need an authenticator app; WhatsApp codes alone are not enough here.
+    if (!(await this.mfa.hasTotp(userId))) {
       throw new AppError(
         403,
         'MFA_REQUIRED',
-        'Turn on two-factor authentication to use the platform admin area.',
+        'Turn on two-factor authentication with an authenticator app to use the platform admin area.',
       );
     }
     return true;
