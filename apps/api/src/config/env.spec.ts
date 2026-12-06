@@ -54,6 +54,26 @@ describe('loadConfig', () => {
     expect(c.email.resendApiKey).toBe('re_test');
   });
 
+  it('keeps rate limits in the database when deployed', () => {
+    const deployed = {
+      NODE_ENV: 'production',
+      JWT_PRIVATE_KEY: 'a',
+      JWT_PUBLIC_KEY: 'b',
+      SMTP_URL: 'smtp://x',
+      DATA_ENCRYPTION_KEY: KEY,
+    };
+    expect(loadConfig({}).rateLimitStore).toBe('memory');
+    expect(loadConfig(deployed).rateLimitStore).toBe('database');
+    expect(loadConfig({ ...deployed, RATE_LIMIT_STORE: 'memory' }).rateLimitStore).toBe('memory');
+  });
+
+  it('trusts X-Forwarded-For only on Vercel or when asked', () => {
+    expect(loadConfig({}).trustProxy).toBe(false);
+    expect(loadConfig({ VERCEL: '1' }).trustProxy).toBe(true);
+    expect(loadConfig({ VERCEL: '1', TRUST_PROXY: 'false' }).trustProxy).toBe(false);
+    expect(loadConfig({ TRUST_PROXY: 'true' }).trustProxy).toBe(true);
+  });
+
   it('uses Secure cookies only when deployed', () => {
     expect(loadConfig({}).secureCookies).toBe(false);
     expect(

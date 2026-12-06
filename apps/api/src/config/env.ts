@@ -104,6 +104,18 @@ const envSchema = z.object({
    * valid captcha token; when unset (pending keys), the honeypot and rate limits still apply.
    */
   TURNSTILE_SECRET_KEY: z.string().min(10).optional(),
+  /**
+   * Where request rate-limit counters live. `database` holds across serverless instances;
+   * `memory` is per process. Defaults to `database` in staging/production.
+   */
+  RATE_LIMIT_STORE: z.enum(['memory', 'database']).optional(),
+  /**
+   * Trust the first X-Forwarded-For address as the client IP. Only safe behind a proxy that
+   * overwrites the header (Vercel does). Defaults to on when running on Vercel.
+   */
+  TRUST_PROXY: z.enum(['true', 'false']).optional(),
+  /** Set to "1" by Vercel at runtime. */
+  VERCEL: z.string().optional(),
 });
 
 export interface AppConfig {
@@ -124,6 +136,9 @@ export interface AppConfig {
   refreshTokenTtlDays: number;
   email: { smtpUrl?: string; resendApiKey?: string; from: string };
   authRateLimitPerMinute: number;
+  rateLimitStore: 'memory' | 'database';
+  /** Read the client IP from X-Forwarded-For (only behind a proxy that overwrites it). */
+  trustProxy: boolean;
   portal: { publicUrl: string; apiKey?: string; turnstileSecret?: string };
   /** Undefined only in development/test, where a fixed, clearly non-secret key is used. */
   dataEncryptionKey?: Buffer;
@@ -238,6 +253,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       from: e.EMAIL_FROM,
     },
     authRateLimitPerMinute: e.AUTH_RATE_LIMIT_PER_MINUTE,
+    rateLimitStore: e.RATE_LIMIT_STORE ?? (deployed ? 'database' : 'memory'),
+    trustProxy: e.TRUST_PROXY ? e.TRUST_PROXY === 'true' : e.VERCEL === '1',
     portal: {
       publicUrl: e.PORTAL_PUBLIC_URL.replace(/\/$/, ''),
       ...(e.PORTAL_API_KEY ? { apiKey: e.PORTAL_API_KEY } : {}),

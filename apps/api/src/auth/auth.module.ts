@@ -1,8 +1,11 @@
 import { Module } from '@nestjs/common';
 import { ThrottlerModule } from '@nestjs/throttler';
+import type { PrismaClient } from '@propforce/db';
 import { APP_CONFIG, type AppConfig } from '../config/env';
+import { PRISMA } from '../database/database.module';
 import { AuthController, MeController } from './auth.controller';
 import { AuthGuard } from './auth.guard';
+import { DbThrottlerStorage } from './db-throttler.storage';
 import { AuthService } from './auth.service';
 import { JwtService } from './jwt.service';
 import { MfaService } from './mfa.service';
@@ -10,11 +13,15 @@ import { MfaService } from './mfa.service';
 @Module({
   imports: [
     ThrottlerModule.forRootAsync({
-      inject: [APP_CONFIG],
-      useFactory: (config: AppConfig) => [
-        // In-memory per process for now; moves to Redis storage when the API runs multiple replicas.
-        { name: 'default', ttl: 60_000, limit: config.authRateLimitPerMinute },
-      ],
+      inject: [APP_CONFIG, PRISMA],
+      useFactory: (config: AppConfig, prisma: PrismaClient) => ({
+        throttlers: [{ name: 'default', ttl: 60_000, limit: config.authRateLimitPerMinute }],
+        // Serverless runs many short-lived instances, so deployed environments keep counters in
+        // Postgres; local development and most tests use the in-memory store.
+        ...(config.rateLimitStore === 'database'
+          ? { storage: new DbThrottlerStorage(prisma) }
+          : {}),
+      }),
     }),
   ],
   controllers: [AuthController, MeController],

@@ -355,4 +355,54 @@ describe('rate limiting', () => {
       await limited.close();
     }
   });
+
+  it('shares database-backed limits between instances', async () => {
+    await t.owner.$executeRawUnsafe(`DELETE FROM "public_rate_hit" WHERE bucket LIKE 'throttle:%'`);
+    const env = { AUTH_RATE_LIMIT_PER_MINUTE: '3', RATE_LIMIT_STORE: 'database' };
+    // Two app instances stand in for two serverless instances behind the same domain.
+    const first = await createTestApp(env);
+    const second = await createTestApp(env);
+    try {
+      const login = (a: TestApp) =>
+        request(a.app.getHttpServer())
+          .post('/v1/auth/login')
+          .send({ email: 'x@example.test', password: 'whatever12345' });
+      const statuses: number[] = [];
+      for (const a of [first, second, first]) statuses.push((await login(a)).status);
+      const refused = await login(second);
+      statuses.push(refused.status);
+      expect(statuses).toEqual([401, 401, 401, 429]);
+      expect(Number(refused.headers['retry-after'])).toBeGreaterThan(0);
+      const rows = await t.owner.$queryRawUnsafe<{ bucket: string }[]>(
+        `SELECT bucket FROM "public_rate_hit" WHERE bucket LIKE 'throttle:%'`,
+      );
+      expect(rows).toHaveLength(3);
+      // Only hashed keys are stored, never the client address.
+      expect(rows.every((r) => !r.bucket.includes('127.0.0.1'))).toBe(true);
+    } finally {
+      await first.close();
+      await second.close();
+      await t.owner.$executeRawUnsafe(
+        `DELETE FROM "public_rate_hit" WHERE bucket LIKE 'throttle:%'`,
+      );
+    }
+  });
+
+  it('limits by the forwarded client address when behind a trusted proxy', async () => {
+    const limited = await createTestApp({ AUTH_RATE_LIMIT_PER_MINUTE: '2', TRUST_PROXY: 'true' });
+    try {
+      const login = (ip: string) =>
+        request(limited.app.getHttpServer())
+          .post('/v1/auth/login')
+          .set('X-Forwarded-For', ip)
+          .send({ email: 'x@example.test', password: 'whatever12345' });
+      expect((await login('203.0.113.7')).status).toBe(401);
+      expect((await login('203.0.113.7')).status).toBe(401);
+      expect((await login('203.0.113.7')).status).toBe(429);
+      // A different visitor behind the same proxy is not locked out.
+      expect((await login('198.51.100.9')).status).toBe(401);
+    } finally {
+      await limited.close();
+    }
+  });
 });
