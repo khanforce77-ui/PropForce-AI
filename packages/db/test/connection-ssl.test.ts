@@ -13,7 +13,11 @@ describe('resolvePgConnection', () => {
   });
 
   it('leaves other modes and explicit sslrootcert untouched', () => {
-    for (const url of [`${HOST}?sslmode=no-verify`, `${HOST}?sslmode=verify-full&sslrootcert=/x.pem`, HOST]) {
+    for (const url of [
+      `${HOST}?sslmode=no-verify`,
+      `${HOST}?sslmode=verify-full&sslrootcert=/x.pem`,
+      HOST,
+    ]) {
       expect(resolvePgConnection(url)).toEqual({ connectionString: url });
     }
   });
