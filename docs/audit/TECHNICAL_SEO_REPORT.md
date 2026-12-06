@@ -8,7 +8,7 @@
 | Titles/descriptions            | Editable in admin → Website → SEO; per-listing and per-agent titles                                                                                       | Already built                               |
 | Open Graph                     | site name, locale en_AE                                                                                                                                   | Already built                               |
 | Structured data                | RealEstateListing + Offer on listings, RealEstateAgent on agent pages, BreadcrumbList                                                                     | Already built                               |
-| Organization / WebSite JSON-LD | Not on the home page                                                                                                                                      | Unresolved (add with verified details only) |
+| Organization / WebSite JSON-LD | Added to the home page: name, site URL, logo only (round 3)                                                                                               | Fixed                                       |
 | Canonical URLs                 | Listing slugs redirect to canonical; UTM kept                                                                                                             | Already built                               |
 | Private routes                 | `/api/`, `/go/`, `/search` disallowed                                                                                                                     | Already Secure                              |
 

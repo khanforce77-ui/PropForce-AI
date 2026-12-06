@@ -1,6 +1,25 @@
 import type { NextConfig } from 'next';
 
+// CRM app: same-origin API, Meta SDK for WhatsApp Embedded Signup.
+// Report-only for now: browsers log violations in the console but block nothing. Switch the key
+// to 'Content-Security-Policy' once a release shows no violations. Next.js still needs
+// 'unsafe-inline' for its inline bootstrap scripts unless nonces are added.
+const contentSecurityPolicy = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' https://connect.facebook.net",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https:",
+  "font-src 'self' data:",
+  "connect-src 'self' https://*.facebook.com https://graph.facebook.com",
+  'frame-src https://*.facebook.com',
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+
 const securityHeaders = [
+  { key: 'Content-Security-Policy-Report-Only', value: contentSecurityPolicy },
   { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
   { key: 'X-Content-Type-Options', value: 'nosniff' },
   { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },

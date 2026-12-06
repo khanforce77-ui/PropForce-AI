@@ -22,6 +22,7 @@ import {
   type Facets,
   type SearchResult,
 } from '@/lib/api';
+import { SITE_NAME, siteUrl } from '@/lib/config';
 import { homepageCommunities } from '@/lib/dubai';
 import { groupProjects } from '@/lib/projects';
 
@@ -61,9 +62,25 @@ export default async function HomePage() {
   const strip = banners.home_strip;
   const communities = homepageCommunities(facets);
   const projects = groupProjects(offPlan?.data ?? []);
+  // Only facts the site itself shows: name, address of the site and its logo.
+  const name = content.siteName || SITE_NAME;
+  const jsonLd = [
+    {
+      '@context': 'https://schema.org',
+      '@type': 'Organization',
+      name,
+      url: siteUrl(),
+      logo: `${siteUrl()}/icon.png`,
+    },
+    { '@context': 'https://schema.org', '@type': 'WebSite', name, url: siteUrl() },
+  ];
 
   return (
     <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, '\\u003c') }}
+      />
       <HeroCarousel banners={hero}>
         <div
           className={
