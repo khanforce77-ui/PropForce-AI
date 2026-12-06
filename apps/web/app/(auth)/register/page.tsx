@@ -152,14 +152,17 @@ function RegisterForm() {
           {developer ? (
             <>
               Are you a brokerage?{' '}
-              <Link href="/register" className="text-primary hover:underline">
+              <Link href="/register" className="text-primary underline underline-offset-2">
                 Register an agency
               </Link>
             </>
           ) : (
             <>
               Are you a property developer?{' '}
-              <Link href="/register?type=developer" className="text-primary hover:underline">
+              <Link
+                href="/register?type=developer"
+                className="text-primary underline underline-offset-2"
+              >
                 Register as a developer
               </Link>
             </>
@@ -167,7 +170,7 @@ function RegisterForm() {
         </p>
         <p className="text-sm text-muted-foreground">
           Already have an account?{' '}
-          <Link href="/login" className="text-primary hover:underline">
+          <Link href="/login" className="text-primary underline underline-offset-2">
             Sign in
           </Link>
         </p>

@@ -17,10 +17,11 @@
 - [x] No secrets in the repository; secret scan in CI
 - [x] Preview deployments cannot reach production secrets
 - [ ] Captcha on public forms (key needed)
-- [ ] Database certificate verification (verify-full)
+- [x] Database certificate verification supported in code (PR #61)
 - [ ] Database not reachable from the internet
 - [ ] Least-privilege AWS IAM
-- [ ] Content-Security-Policy
+- [x] Content-Security-Policy in report-only mode
+- [ ] Content-Security-Policy enforced
 - [ ] Rotated OpenAI key and Meta token
 - [ ] Error monitoring and alerting
 - [ ] DMARC quarantine

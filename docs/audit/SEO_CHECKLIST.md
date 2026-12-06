@@ -9,5 +9,5 @@
 - [x] HTTPS and HSTS
 - [ ] `PORTAL_ALLOW_INDEXING=true` on launch day
 - [ ] Search Console + sitemap submission
-- [ ] Organization and WebSite JSON-LD on the home page
+- [x] Organization and WebSite JSON-LD on the home page
 - [ ] Lighthouse SEO score recorded
