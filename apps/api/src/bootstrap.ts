@@ -2,6 +2,7 @@ import { type INestApplication } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { NestFactory } from '@nestjs/core';
 import cookieParser from 'cookie-parser';
+import type { NextFunction, Request, Response } from 'express';
 import helmet from 'helmet';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
@@ -30,6 +31,12 @@ export async function createApp(config: AppConfig): Promise<INestApplication> {
   app.useBodyParser('json', { limit: '2mb' });
   app.use(helmet());
   app.use(cookieParser());
+  // Signed-in responses carry private data: never let a shared cache keep them. Routes that
+  // set their own Cache-Control (public images, site content) overwrite this default.
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (req.headers.authorization) res.setHeader('Cache-Control', 'private, no-store');
+    next();
+  });
   app.enableCors({ origin: config.corsOrigins, credentials: true });
   app.setGlobalPrefix('v1', { exclude: ['health/live', 'health/ready'] });
   app.useGlobalFilters(new ProblemDetailsFilter());
