@@ -1,5 +1,6 @@
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Prisma, PrismaClient } from './generated/prisma/client';
+import { RDS_CA_BUNDLE } from './rds-ca';
 import { assertUuid, type TenantContext, type UserContext } from './tenant-context';
 
 export type TransactionClient = Prisma.TransactionClient;
@@ -11,9 +12,32 @@ export interface CreateClientOptions {
   max?: number;
 }
 
+/**
+ * `sslmode=verify-full` (or `verify-ca`) without an `sslrootcert` means "verify the server against
+ * the bundled Amazon RDS root CAs". The sslmode is taken out of the URL because node-postgres would
+ * otherwise replace our `ssl` options with its own (which trust only the system CAs).
+ */
+export function resolvePgConnection(connectionString: string): {
+  connectionString: string;
+  ssl?: { ca: string; rejectUnauthorized: true };
+} {
+  let url: URL;
+  try {
+    url = new URL(connectionString);
+  } catch {
+    return { connectionString };
+  }
+  const mode = url.searchParams.get('sslmode');
+  if ((mode !== 'verify-full' && mode !== 'verify-ca') || url.searchParams.has('sslrootcert')) {
+    return { connectionString };
+  }
+  url.searchParams.delete('sslmode');
+  return { connectionString: url.toString(), ssl: { ca: RDS_CA_BUNDLE, rejectUnauthorized: true } };
+}
+
 export function createPrismaClient(options: CreateClientOptions): PrismaClient {
   const adapter = new PrismaPg({
-    connectionString: options.connectionString,
+    ...resolvePgConnection(options.connectionString),
     max: options.max ?? 10,
   });
   return new PrismaClient({ adapter });
