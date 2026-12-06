@@ -17,6 +17,9 @@ export async function createApp(config: AppConfig): Promise<INestApplication> {
     rawBody: true,
   });
   app.useLogger(app.get(Logger));
+  // Behind Vercel every request comes from the platform's proxy. Without this, req.ip is the
+  // proxy's address, so per-IP rate limits would lump all visitors together.
+  if (config.trustProxy) app.set('trust proxy', true);
   // Photo and logo uploads arrive as raw image bytes. Hosting may cap bodies lower (Vercel: 4.5 MB);
   // the web app shrinks large photos in the browser before sending them.
   app.useBodyParser('raw', {
